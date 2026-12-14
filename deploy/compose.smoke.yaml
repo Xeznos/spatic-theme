@@ -1,0 +1,21 @@
+services:
+  mock:
+    image: python:3.13-alpine
+    network_mode: none
+    command: ["python", "-B", "/smoke.py", "serve"]
+    volumes:
+      - ./smoke.py:/smoke.py:ro
+      - ../dist:/dist:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 1).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 15
+  nginx:
+    network_mode: service:mock
+    restart: "no"
+    depends_on:
+      mock:
+        condition: service_healthy
+    healthcheck:
+      interval: 1s

@@ -1,0 +1,9 @@
+.signature svg, .word svg {
+  margin-left: -.02em;
+  margin-bottom: -.01em;
+}
+
+body:has(#home:not([hidden])) header nav:not(:has(a[href])),
+header [hidden], #motion:not([aria-pressed]) {
+  display: none !important;
+}

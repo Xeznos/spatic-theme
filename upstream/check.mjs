@@ -1,21 +1,29 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { preview } from './preview.mjs'
 
-const ref = 'e51db71ff7dceea1b343ad39bf48e84c0fb1ce95'
+const pinned = 'e76addf4c913ce55be0996c3ec7e359e93d7984e' // v2.29.4
 const css = readFileSync(new URL('spatic.css', import.meta.url), 'utf8')
 const home = readFileSync(new URL('home.html', import.meta.url), 'utf8')
-const mode = process.argv[2]
-assert(!mode || ['--github', '--frontend'].includes(mode), '使用 --github 或 --frontend <目录>')
-function source(file) {
-  if (mode === '--frontend') return readFileSync(join(process.argv[3], 'src', file), 'utf8')
-  return execFileSync('curl', ['-q', '-fsS', '--max-time', '20', '--retry', '3', '--retry-all-errors',
-    '-H', 'Accept: application/vnd.github.raw+json',
-    `https://api.github.com/repos/ranxi2001/sub2api/contents/frontend/src/${file}?ref=${ref}`], { encoding: 'utf8' })
+const [mode, arg, extra] = process.argv.slice(2)
+const ref = arg ?? pinned
+const usage = '用法: node check.mjs [--github [tag或sha] | --frontend <目录>]'
+assert(extra === undefined && (mode === undefined ||
+  (mode === '--frontend' && arg?.trim() && !arg.startsWith('--')) ||
+  (mode === '--github' && /^[\w][\w.+-]*(?:\/[\w][\w.+-]*)*$/.test(ref) && !ref.includes('..'))), usage)
+
+const run = promisify(execFile)
+async function source(file) {
+  if (mode === '--frontend') return readFileSync(join(arg, 'src', file), 'utf8')
+  const url = `https://raw.githubusercontent.com/ranxi2001/sub2api/${ref}/frontend/src/${file}`
+  const { stdout } = await run('curl', ['-q', '-fsS', '--max-time', '20', '--retry', '2', url],
+    { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
+  return stdout
 }
 const hooks = 'btn-primary btn-secondary input input-error card stat-card stat-value table-wrapper sidebar-link-active badge-success badge-warning badge-danger modal-content dialog-container tab-active switch-active'.split(' ')
 function checkHooks(text) {
@@ -84,14 +92,65 @@ try {
 } finally { server.close() }
 
 if (mode) {
-  checkHooks(source('style.css'))
-  const main = source('main.ts')
-  assert(main.includes('./style.css') && /documentElement\.classList\.toggle\(['"]dark['"]/.test(main))
-  const view = source('views/HomeView.vue')
-  for (const marker of ['data-testid="compact-home"', 'bg-primary-600', 'bg-gray-900', 'AI API Gateway Platform']) {
-    assert(view.includes(marker) && home.includes(marker), marker)
+  const main = await source('main.ts')
+  const modern = /useSiteTheme|applySiteTheme/.test(main)
+  const checks = {
+    'views/HomeView.vue': ['appStore.cachedPublicSettings?.home_content', 'appStore.cachedPublicSettings?.compact_home_enabled',
+      'appStore.fetchPublicSettings()', /<iframe\s+[^>]*v-if="isHomeContentUrl"[^>]*:src="homeContent\.trim\(\)"/,
+      "content.startsWith('http://')", "content.startsWith('https://')", 'v-html="homeContent"'],
+    'api/auth.ts': [/function getPublicSettings\(\)[^{]*\{\s*const\s*\{ data \}\s*=\s*await apiClient\.get<PublicSettings>\(['"]\/settings\/public['"]\)/],
+    'stores/app.ts': ['getPublicSettings as fetchPublicSettingsAPI', 'fetchPublicSettingsAPI()',
+      'applySettings(window.__APP_CONFIG__)', 'cachedPublicSettings.value = config'],
+    'types/index.ts': [/interface PublicSettings\s*\{[^}]*home_content:\s*string/, 'site_name:', 'site_logo:', 'site_subtitle:', 'compact_home_enabled:'],
+    'components/common/DataTable.vue': ['class="table-wrapper"'],
+    'components/layout/AppLayout.vue': ['bg-mesh-gradient', '<AppSidebar', '<AppHeader'],
+    'components/layout/AppSidebar.vue': ['sidebar-link-active', 'sidebarCollapsed'],
+    'components/layout/AuthLayout.vue': ['card-glass', 'text-gradient'],
+    'views/auth/LoginView.vue': ['<AuthLayout', 'input-error', 'btn-primary'],
+    'views/KeyUsageView.vue': ['input-ring', 'queryKey', 'bg-primary-500']
   }
-  assert(source('components/common/DataTable.vue').includes('class="table-wrapper"'))
-  assert(source('components/layout/AppLayout.vue').includes('bg-mesh-gradient'))
-  console.log(`上游 5 个文件、${hooks.length} 个类名与模板关键标记通过`, mode === '--github' ? ref : process.argv[3])
+  const routes = {
+    '/home': 'Home', '/login': 'auth/Login', '/register': 'auth/Register', '/key-usage': 'KeyUsage',
+    '/dashboard': 'user/Dashboard', '/keys': 'user/Keys', '/usage': 'user/UsageEntry',
+    '/profile': 'user/Profile', '/subscriptions': 'user/Subscriptions',
+    '/admin/dashboard': 'admin/Dashboard', '/admin/users': 'admin/Users', '/admin/groups': 'admin/Groups',
+    '/admin/accounts': 'admin/Accounts', '/admin/usage': 'admin/Usage', '/admin/settings': 'admin/Settings'
+  }
+  assert.match(main, /import\s*['"]\.\/style\.css['"]/)
+  assert(main.includes('appStore.initFromInjectedConfig()'), 'main.ts 初始化公共设置')
+  if (modern) {
+    assert.match(main, /import\s*\{\s*applySiteTheme\s*\}\s*from\s*['"]@\/composables\/useSiteTheme['"]/)
+    assert.match(main, /initFromInjectedConfig\(\)[\s\S]*applySiteTheme\(appStore\.cachedPublicSettings,\s*\{\s*colorMode:\s*true\s*\}\)[\s\S]*app\.mount\(/)
+    checks['composables/useSiteTheme.ts'] = [
+      /function applySiteTheme\b[\s\S]*?if\s*\(options\.colorMode\)\s*\{[^}]*setDark\(resolveSiteThemeDark\(theme\)\)/,
+      /function setDark\([^)]*\)[^{]*\{[^}]*document\.documentElement\.classList\.toggle\(['"]dark['"],\s*dark\)/,
+      'savedVisitorMode() ?? theme.theme_default_mode', 'prefers-color-scheme: dark'
+    ]
+    checks['types/index.ts'].push('theme_default_mode', 'theme_primary', 'model_plaza_enabled', 'model_plaza_require_auth', 'backend_mode_enabled', 'doc_url')
+    Object.assign(routes, { '/connect': 'user/ConnectHub', '/billing': 'user/Billing' })
+  } else {
+    assert.match(main, /document\.documentElement\.classList\.toggle\(['"]dark['"],\s*\w+\)/)
+  }
+  for (const marker of ['data-testid="compact-home"', 'bg-primary-600', 'bg-gray-900', 'AI API Gateway Platform']) {
+    assert(home.includes(marker), marker)
+    checks['views/HomeView.vue'].push(marker)
+  }
+  const router = await source('router/index.ts')
+  assert(/path:\s*['"]\/['"],\s*redirect:\s*['"]\/home['"]/.test(router), '/ → /home')
+  for (const [path, component] of Object.entries(routes)) {
+    const route = new RegExp(`path:\\s*['"]${path}['"],[^{}]*component:\\s*\\(\\)\\s*=>\\s*import\\(['"]@/views/${component}View\\.vue['"]\\)`)
+    assert(route.test(router), `${path} → ${component}View`)
+  }
+  checkHooks(await source('style.css'))
+  const files = Object.keys(checks)
+  for (let i = 0; i < files.length; i += 4) {
+    await Promise.all(files.slice(i, i + 4).map(async file => {
+      const text = await source(file)
+      for (const pattern of checks[file]) {
+        assert(typeof pattern === 'string' ? text.includes(pattern) : pattern.test(text), `${file} 缺失或变更: ${pattern}`)
+      }
+    }))
+  }
+  console.log(mode === '--github' ? ref : arg, modern ? 'useSiteTheme' : 'main.ts 直接切换',
+    files.length + 3, '个文件，首页 iframe、公共设置、组件及', Object.keys(routes).length, '条页面路由通过')
 } else console.log('离线检查通过。加 --github 可核对固定提交。')

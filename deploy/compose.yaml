@@ -1,0 +1,23 @@
+services:
+  nginx:
+    image: nginx:1.30-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      NGINX_ENVSUBST_FILTER: '^SPATIC_'
+      SPATIC_INJECT_CSS: "${SPATIC_INJECT_CSS:-0}"
+      SPATIC_PREVIEW_HOME: "${SPATIC_PREVIEW_HOME:-0}"
+    volumes:
+      - type: bind
+        source: ../dist
+        target: /srv/spatic
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4180/spatic/ && wget -q -O /dev/null http://127.0.0.1:4180/spatic/theme/spatic.css"]
+      interval: 30s
+      start_period: 5s
+      timeout: 4s
+      retries: 3
