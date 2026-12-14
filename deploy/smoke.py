@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HTML = b'<html><head><title>mock</title></head><body>upstream</body></html>'
-LINK = b'<link rel="stylesheet" href="/spatic/theme/spatic.css">'
+LINK = b'<link rel="stylesheet" href="/spatic/theme/spatic.css"><script defer src="/spatic/motion.js"></script>'
 HOST = 'preview.example:8443'
 CSP = "default-src 'none'; frame-ancestors 'none'"
 release = threading.Event()
@@ -118,7 +118,7 @@ def check(inject, preview, dist):
     for rule in ("frame-ancestors 'self'", "script-src 'self'", "font-src 'self' data:", "connect-src 'self'"):
         assert rule in h['Content-Security-Policy']
     assert request('/spatic?x=1', status=308)[0]['Location'] == '/spatic/?x=1'
-    for name in ('home.js', 'theme/spatic.css'):
+    for name in ('home.js', 'motion.js', 'theme/spatic.css'):
         h, data = request('/spatic/' + name)
         assert data == (dist / name).read_bytes() and data
         if name.endswith('.css'):

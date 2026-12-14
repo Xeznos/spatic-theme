@@ -8,6 +8,7 @@ const files = {
   'index.html': 'landing/index.html',
   'home.js': 'landing/home.js',
   'home.css': 'landing/home.css',
+  'motion.js': 'upstream/motion.js',
   'flow.js': 'flow.js',
   'site.css': 'site.css',
   'space.css': 'space.css',

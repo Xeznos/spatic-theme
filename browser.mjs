@@ -42,6 +42,19 @@ try {
     await page.waitForURL(base+path)
     await page.goto(base)
   }
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const effect = await frame.locator('#theme').evaluate(async button => {
+    const start = document.startViewTransition.bind(document)
+    let running
+    document.startViewTransition = cb => (running = start(cb))
+    button.click()
+    await running.ready
+    const names = document.getAnimations().map(a => a.animationName)
+    await running.finished
+    return names
+  })
+  assert(effect.includes('iris-reveal'))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(()=>{HTMLCanvasElement.prototype.getContext=()=>null})
   await page.route('**/api/v1/settings/public',r=>r.fulfill({status:503,body:''}))
   await page.reload()

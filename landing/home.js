@@ -102,10 +102,50 @@
     const button = byId('theme');
     applyTheme(root.dataset.theme);
     button.hidden = false;
+    const motionOK = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let active;
     button.addEventListener('click', () => {
-      applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
-      try { localStorage.setItem('theme', root.dataset.theme); } catch {}
+      const change = () => {
+        applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
+        try { localStorage.setItem('theme', root.dataset.theme); } catch {}
+      };
+      if (!document.startViewTransition || !motionOK()) return change();
+      active?.skipTransition();
+      const box = button.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      const r = Math.hypot(Math.max(x, innerWidth-x), Math.max(y, innerHeight-y));
+      root.style.setProperty('--origin', `${x}px ${y}px`);
+      root.style.setProperty('--reach', `${Math.ceil(r)}px`);
+      active = document.startViewTransition(change);
+      active.ready.catch(() => {});
     });
+
+    // Only opt into the host's router when it owns the destination. Ordinary
+    // links still work in standalone previews and after upstream changes.
+    for (const id of ['login', 'explore', 'models']) {
+      byId(id)?.addEventListener('click', event => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+            event.shiftKey || event.altKey || !motionOK() || window.parent === window) return;
+        const url = new URL(event.currentTarget.href);
+        if (url.origin !== location.origin || !['/dashboard','/login','/model-plaza'].includes(url.pathname)) return;
+        try {
+          const host = window.parent.document;
+          const router = host.querySelector('#app')?.__vue_app__?.config.globalProperties.$router;
+          if (!host.startViewTransition || !router?.resolve(url.pathname).matched.length) return;
+          const path = url.pathname + url.search + url.hash;
+          if (host.documentElement.dataset.spaticMotion === 'ready') {
+            const parent = window.parent;
+            router.push(path).catch(() => parent.location.assign(url.href));
+            event.preventDefault();
+            return;
+          }
+          const transition = host.startViewTransition(() => router.push(path));
+          transition.ready.catch(() => {});
+          transition.updateCallbackDone.catch(() => window.parent.location.assign(url.href));
+          event.preventDefault();
+        } catch { /* Retain the anchor's native navigation. */ }
+      });
+    }
     loadLinks();
   });
 })();

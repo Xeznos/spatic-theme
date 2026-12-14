@@ -91,6 +91,6 @@ server {
         proxy_pass http://127.0.0.1:8080;
         # sub_filter defaults to text/html only.
         sub_filter_once on;
-        sub_filter $head_marker '<link rel="stylesheet" href="/spatic/theme/spatic.css"></head>';
+        sub_filter $head_marker '<link rel="stylesheet" href="/spatic/theme/spatic.css"><script defer src="/spatic/motion.js"></script></head>';
     }
 }
