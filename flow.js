@@ -47,30 +47,48 @@
       float y = q.y + .23 - .04*sin(t) + cursor.y*.13;
       float orbit = length(vec2(q.x, y*6.8));
       float radial = orbit-1.56;
+      // Advect the veil and the narrow caustic at different angular speeds.
       vec2 spin = rotate(t)*dir;
-      float haze = noise(spin*4.+r*.6)*.62 + noise(spin*13.-r*.5)*.38;
-      float bright = pow(max(0., dot(dir,normalize(vec2(-.78,.62)+cursor*.7))),5.);
-      float rim = (.1+bright*1.35+.47*pow(max(0.,dir.x),7.))*(.48+haze);
-      float corona = rim*(.55*fall(d*8.)+.23*fall(d*2.2))*outside;
+      float veil = noise(spin*3.4+d*1.2);
+      vec2 stream = rotate(1.85*t+.36*veil-.7*d)*dir;
+      float haze = .66*veil+.34*noise(stream*11.+d*3.);
+      float bright = pow(max(0.,dot(dir,normalize(vec2(-.78,.62)+cursor*.7))),5.);
+      float rim = (.10+bright*1.35+.47*pow(max(0.,dir.x),7.))*(.48+haze);
+      float corona = rim*(.46*fall(d*8.)+.16*fall(d*2.2))*outside;
       float edge = rim*(.91*fall(d/(aa+.002))+.32*fall(d*85.));
-      float arc = fall((d-.026)*180.)*.18*rim;
-      float rings = noise(vec2(orbit*41.,spin.x*3.+t))*.7+noise(vec2(orbit*127.,spin.y*5.-t))*.3;
-      float disk = (.14*fall(radial*1.55)+.53*fall(radial*9.)+.34*fall(radial*63.));
-      disk *= (.21+rings*rings*1.6)*outside*(1.-.36*dir.x);
+      float echo = d-.025-.008*veil;
+      float arc = rim*(.23*fall(echo/(.002+aa))+.065*fall(echo*42.));
+
+      // Filter radial filaments by their projected pixel width, especially
+      // where the lens compresses the far side of the disc.
+      float footprint = fwidth(orbit);
+      float flow = dot(stream,vec2(1.9,1.2));
+      float band = noise(vec2(radial*12.+flow*.25,flow+t));
+      float thread = noise(vec2(radial*54.+band*1.6,flow*.65-t));
+      float rings = band+.55*(thread-.5)*(1.-smoothstep(.35,1.3,footprint*54.));
+      float core = .016+.45*footprint;
+      float disk = .14*fall(radial*1.55)+.50*fall(radial*9.)+.006*fall(radial/core)/core;
+      disk *= (.24+1.48*rings*rings)*outside*(1.-.36*dir.x);
       float lip = p.y+.32+.039*p.x*p.x+cursor.y*.095;
-      float front = (.16*fall(lip*17.)+.33*fall(lip*105.))*smoothstep(.4,1.25,abs(p.x))*fall(p.x*.52);
-      float light = .78*corona + edge + arc + .58*disk + .45*front;
-      vec3 tint = mix(vec3(.47,.68,1.),vec3(1.,.83,.63),smoothstep(-.25,.86,dir.x));
+      float fold = noise(vec2(p.x*2.2-t*2.,lip*24.+t));
+      float front = .16*fall(lip*17.)+.34*fall((lip+.008*(fold-.5))/(.008+aa));
+      front *= (.32+.36*fold)*smoothstep(.4,1.25,abs(p.x))*fall(p.x*.52);
+
+      float light = corona+edge+arc+.58*disk+front;
+      float warm = smoothstep(-.25,.86,dir.x+.12*(veil-.5));
+      vec3 tint = mix(vec3(.47,.68,1.),vec3(1.,.83,.63),warm);
       vec3 base = vec3(.012,.017,.027)+outside*vec3(.012,.021,.034);
-      vec3 color = base + tint*light + .38*light*light;
+      vec3 glow = tint*light+.42*light*light;
+      vec3 color = base+1.-exp(-glow);
       vec3 ink = vec3(.967,.958,.934)-vec3(.043,.039,.03)*outside;
-      color = mix(color,ink-light*vec3(.76,.64,.51),paper);
-      float grain = hash(gl_FragCoord.xy)-.5;
-      color += grain*(.021+.12*min(1.,light));
+      color = mix(color,ink*exp(-light*mix(vec3(.94,.78,.60),vec3(.62,.82,.98),warm)),paper);
+      color += (hash(gl_FragCoord.xy)-.5)*(.009+.012*min(1.,light));
       pixel = vec4(color,1.);
     }`;
 
-  let program, uniforms, frame, last=0, time=0, paused=reduced.matches;
+  let program, uniforms, frame, last, time=0, paused=reduced.matches;
+  let manualPause=false, quality=1, interval=1000/60;
+  let elapsed=0, samples=0, misses=0, stable=0;
   let x=0, y=0, tx=0, ty=0;
   function init() {
     program = gl.createProgram();
@@ -94,31 +112,57 @@
     gl.uniform1f(uniforms.paper,document.documentElement.dataset.theme==='light'?1:0);
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
-  function tick(now) {
-    const dt = now-last;
-    if (dt>=32) {
-      last=now;
-      time+=Math.min(dt,80)*.001;
-      const k=1-Math.exp(-dt*.004);
-      x+=(tx-x)*k;
-      y+=(ty-y)*k;
-      draw();
+  function resize() {
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if (!w || !h) return false;
+    const scale=quality*Math.min(devicePixelRatio||1,2,Math.sqrt(2400000/(w*h)));
+    const width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
+    if (canvas.width!==width) canvas.width=width;
+    if (canvas.height!==height) canvas.height=height;
+    gl.viewport(0,0,width,height);
+    return true;
+  }
+  // Learn faster refresh intervals from rAF. Reduce pixel cost after sustained
+  // misses and require several clean windows before probing a higher scale.
+  function adapt(dt) {
+    if (dt<2) return;
+    // A single unusually short callback must not set the budget for the session.
+    interval+=(Math.min(1000/60,dt)-interval)*(dt<interval ? .18 : .015);
+    elapsed+=dt;
+    samples++;
+    if (dt>interval*1.45) misses++;
+    if (elapsed<750 || samples<8) return;
+    const previous=quality;
+    stable=misses<=samples*.05 ? stable+1 : 0;
+    if (misses>samples*.2) quality=Math.max(.55,quality*.85);
+    else if (stable>=3) quality=Math.min(1,quality+.10);
+    elapsed=samples=misses=0;
+    if (previous!==quality) {
+      stable=0;
+      resize();
     }
+  }
+  function tick(now) {
+    if (paused || home.hidden || document.hidden || gl.isContextLost()) return;
+    const dt=last===undefined ? 0 : Math.min(now-last,80);
+    last=now;
+    adapt(dt);
+    time+=dt*.001;
+    const k=1-Math.exp(-dt*.004);
+    x+=(tx-x)*k;
+    y+=(ty-y)*k;
+    draw();
     frame=requestAnimationFrame(tick);
   }
   function sync() {
     cancelAnimationFrame(frame);
+    last=undefined;
+    elapsed=samples=misses=stable=0;
+    interval=1000/60;
     toggle.setAttribute('aria-pressed',String(paused));
     toggle.setAttribute('aria-label',paused?'播放动画':'暂停动画');
-    if (!uniforms || home.hidden || document.hidden || gl.isContextLost()) return;
-    const w=canvas.clientWidth,h=canvas.clientHeight;
-    if (!w || !h) return;
-    const scale=Math.min(devicePixelRatio||1,2,Math.sqrt(2400000/(w*h)));
-    if (canvas.width!==Math.round(w*scale)) canvas.width=Math.round(w*scale);
-    if (canvas.height!==Math.round(h*scale)) canvas.height=Math.round(h*scale);
-    gl.viewport(0,0,canvas.width,canvas.height);
+    if (!uniforms || home.hidden || document.hidden || gl.isContextLost() || !resize()) return;
     draw();
-    last=performance.now();
     if (!paused) frame=requestAnimationFrame(tick);
   }
   window.addEventListener('pointermove',e=>{
@@ -127,8 +171,14 @@
     ty=.5-e.clientY/innerHeight;
   },{passive:true});
   document.documentElement.addEventListener('pointerleave',()=>{tx=ty=0;});
-  toggle.addEventListener('click',()=>{paused=!paused;sync();});
-  reduced.addEventListener('change',e=>{paused=e.matches;sync();});
+  toggle.addEventListener('click',()=>{
+    manualPause=paused=!paused;
+    sync();
+  });
+  reduced.addEventListener('change',()=>{
+    paused=manualPause || reduced.matches;
+    sync();
+  });
   new MutationObserver(sync).observe(home,{attributes:true,attributeFilter:['hidden']});
   new ResizeObserver(sync).observe(canvas);
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();cancelAnimationFrame(frame);});

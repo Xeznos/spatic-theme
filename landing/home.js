@@ -18,6 +18,31 @@
     applyTheme(saved === 'system' ? undefined : ['light', 'dark'].includes(saved) ? saved : siteMode);
   }
 
+  // Borrow only the native palette declarations from the same-origin Vue shell.
+  // Keep both schemes so a local switch also works before the parent repaints.
+  function followSiteTheme() {
+    let host;
+    try { host = window.parent !== window && window.parent?.document; } catch { return; }
+    if (!host?.head) return;
+    const mirror = document.createElement('style');
+    document.head.append(mirror);
+    const update = () => {
+      const rules = host.getElementById('site-theme-vars')?.sheet?.cssRules || [];
+      const css = [];
+      for (const rule of rules) {
+        if (!['html:root.dark', 'html:root:not(.dark)'].includes(rule.selectorText)) continue;
+        const props = ['--ui-primary', '--signal-text', '--signal-muted', '--signal-bg', '--ui-radius', '--font-sans'];
+        const vars = props.filter(p => rule.style.getPropertyValue(p)).map(p => `${p}:${rule.style.getPropertyValue(p)}`);
+        css.push(`${rule.selectorText}{${vars.join(';')}}`);
+      }
+      mirror.textContent = css.join('\n');
+    };
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(host.head, {childList:true, subtree:true, characterData:true});
+    window.addEventListener('pagehide', () => observer.disconnect(), {once:true});
+  }
+  followSiteTheme();
   // Run before styles load so the canvas starts with the upstream palette.
   syncTheme();
   system.addEventListener('change', syncTheme);
