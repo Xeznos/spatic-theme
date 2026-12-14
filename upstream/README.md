@@ -1,6 +1,6 @@
-# Spatic 黑白主题 · Sub2API 2.27.0
+# Spatic 黑白主题 · Sub2API 2.29.4（兼容 2.27.0）
 
-适配 [ranxi2001/sub2api 固定提交](https://github.com/ranxi2001/sub2api/tree/e51db71ff7dceea1b343ad39bf48e84c0fb1ce95/frontend)。在本目录使用 Node.js 20+，无需 npm 安装。
+适配 [ranxi2001/sub2api 固定提交](https://github.com/ranxi2001/sub2api/tree/e76addf4c913ce55be0996c3ec7e359e93d7984e/frontend)。在本目录使用 Node.js 20+，无需 npm 安装。
 
 ## 本机预览
 
@@ -24,4 +24,4 @@ node check.mjs --frontend /path/to/sub2api/frontend
 node check.mjs --github
 ```
 
-首条离线检查主题变量、括号、配色对比度和临时回环服务的访问限制。后两条额外核验 16 个类名、暗色开关和模板标记，分别读取本地源码或通过系统 curl 匿名读取固定提交的 5 个公开文件。可按需设置 `HTTPS_PROXY=http://127.0.0.1:8902`。检查失败返回非零退出码。静态检查无法验证 CSS 层叠后的全部视觉效果。
+首条离线检查主题变量、括号、配色对比度和临时回环服务的访问限制。后两条额外核验 16 个类名、暗色开关和模板标记，分别读取本地源码或通过系统 curl 匿名读取固定提交的公开文件，覆盖路由、公开设置、首页嵌入和主题初始化。默认锁定 2.29.4，可用 `node check.mjs --github v2.27.0` 检查旧版。可按需设置 `HTTPS_PROXY=http://127.0.0.1:8902`。检查失败返回非零退出码。静态检查无法验证 CSS 层叠后的全部视觉效果。

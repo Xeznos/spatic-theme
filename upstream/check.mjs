@@ -127,7 +127,7 @@ if (mode) {
       'savedVisitorMode() ?? theme.theme_default_mode', 'prefers-color-scheme: dark'
     ]
     checks['types/index.ts'].push('theme_default_mode', 'theme_primary', 'model_plaza_enabled', 'model_plaza_require_auth', 'backend_mode_enabled', 'doc_url')
-    Object.assign(routes, { '/connect': 'user/ConnectHub', '/billing': 'user/Billing' })
+    Object.assign(routes, { '/model-plaza': 'ModelPlaza', '/connect': 'user/ConnectHub', '/billing': 'user/Billing' })
   } else {
     assert.match(main, /document\.documentElement\.classList\.toggle\(['"]dark['"],\s*\w+\)/)
   }

@@ -95,7 +95,9 @@ test('HTTP, timeout, network and envelope failures leave login available', async
 test('visitor preference overrides site mode, which overrides the OS', async () => {
   const payload = { code: 0, data: { theme_default_mode: 'light' } };
   assert.equal((await boot(payload)).root.dataset.theme, 'light');
-  const storage = new Map([['theme','dark']]);
+  const storage = new Map([['theme','system']]);
+  assert.equal((await boot(payload,{storage})).root.dataset.theme, 'dark');
+  storage.set('theme','dark');
   assert.equal((await boot(payload,{storage})).root.dataset.theme, 'dark');
 });
 

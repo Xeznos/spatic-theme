@@ -15,7 +15,7 @@
   function syncTheme() {
     let saved;
     try { saved = localStorage.getItem('theme'); } catch {}
-    applyTheme(['light', 'dark'].includes(saved) ? saved : siteMode);
+    applyTheme(saved === 'system' ? undefined : ['light', 'dark'].includes(saved) ? saved : siteMode);
   }
 
   // Run before styles load so the canvas starts with the upstream palette.

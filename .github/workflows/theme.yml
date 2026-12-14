@@ -65,6 +65,8 @@ jobs:
           node build.mjs
           tar -czf spatic-theme.tar.gz dist deploy upstream/COPYING upstream/COPYING.LESSER README.md
           sha256sum spatic-theme.tar.gz > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          tar -tzf spatic-theme.tar.gz
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" spatic-theme.tar.gz SHA256SUMS --verify-tag --generate-notes
