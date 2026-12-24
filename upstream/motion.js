@@ -62,3 +62,178 @@
     setTimeout(() => observer.disconnect(), 12000);
   }
 })();
+
+// Native model plaza. Independent of view transitions and Vue internals.
+(() => {
+  if (!window.MutationObserver) return;
+  const pins = {
+    gpt: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol'],
+    claude: ['claude-opus-5-6', 'claude-fable-5-2', 'claude-opus-5-5']
+  };
+  const expanded = new Set();
+  let root, filters, queued = false;
+
+  function version(id) {
+    const match = id.match(/^(?:gpt-|claude-(?:[a-z]+-)?)(\d{1,2}(?:[.-]\d{1,2}(?!\d))*)(?!\d)/);
+    return match ? match[1].split(/[.-]/).map(Number) : [];
+  }
+
+  function newestFirst(a, b) {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const delta = (b[i] || 0) - (a[i] || 0);
+      if (delta) return delta;
+    }
+    return 0;
+  }
+
+  // The catalog has no release dates. Promote versions newer than the first
+  // featured entry of the same series. Don't compare Fable's number to Opus's.
+  const series = id => id.match(/^gpt-\d+(?:\.\d+)*-(astra|sol|terra)$/)?.[1]
+    || id.match(/^claude-(opus|fable|sonnet|haiku)-\d+(?:-\d+)*$/)?.[1];
+  // Vue can reinsert equal-version rows in a different order after a search.
+  const seriesOrder = ['astra', undefined, 'sol', 'terra', 'opus', 'fable', 'sonnet', 'haiku'];
+  function priority(id, family, parts) {
+    const featured = pins[family];
+    const rank = featured.indexOf(id);
+    if (rank !== -1) return rank;
+    const name = series(id);
+    const latest = name && featured.find(item => series(item) === name);
+    return latest && newestFirst(parts, version(latest)) < 0 ? -1 : featured.length;
+  }
+
+  function toggle(parent, name, open, text, click) {
+    let button = parent.querySelector(`:scope > .${name}`);
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = name;
+      parent.append(button);
+    }
+    button.onclick = click;
+    button.setAttribute('aria-expanded', String(open));
+    if (button.textContent !== text) button.textContent = text;
+    return button;
+  }
+
+  function reset(section) {
+    section.classList.remove('sp-compact');
+    section.removeAttribute('data-sp-family');
+    section.querySelector('.sp-plaza-toggle')?.remove();
+    section.querySelectorAll('tr.sp-extra').forEach(row => row.classList.remove('sp-extra'));
+  }
+
+  function enhance(section, searching, zh) {
+    const bar = section.querySelector(':scope > header > div:first-child');
+    const body = section.querySelector(':scope > header + div > .plaza-pricing-table > table > tbody');
+    if (!bar || !body) return reset(section);
+    const models = new Map();
+    let family;
+    for (const row of body.rows) {
+      const id = row.cells[0]?.querySelector('[data-model-name]')?.textContent.trim().toLowerCase();
+      if (!id) return reset(section);
+      const prefix = id.match(/^(gpt|claude)-/)?.[1];
+      if (prefix && family && prefix !== family) return reset(section);
+      if (prefix) family = prefix;
+      if (!models.has(id)) models.set(id, []);
+      models.get(id).push(row);
+    }
+    if (!family) return reset(section);
+
+    // A search can unmount the entire section. Use the native group badge across remounts.
+    const key = family + ':' + bar.firstElementChild?.textContent.trim();
+    const open = expanded.has(key);
+    const ordered = Array.from(models, ([id, rows]) => {
+      const parts = version(id);
+      return {id, rows, rank:priority(id, family, parts), parts, line:seriesOrder.indexOf(series(id))};
+    }).sort((a, b) => a.rank - b.rank || newestFirst(a.parts, b.parts) || a.line - b.line || a.id.localeCompare(b.id, 'en'));
+    // Per-image and per-request rows can have merged cells. Leave those tables native.
+    if (ordered.slice(0, 3).some(item => item.rows.some(row => row.cells.length !== 8))) return reset(section);
+    let next = body.firstElementChild;
+    ordered.forEach(({rows}, index) => {
+      for (const row of rows) {
+        if (row !== next) body.insertBefore(row, next);
+        else next = next.nextElementSibling;
+        row.classList.toggle('sp-extra', index >= 3);
+      }
+    });
+    section.dataset.spFamily = family;
+    section.classList.toggle('sp-compact', !open && !searching);
+    if (searching) return bar.querySelector('.sp-plaza-toggle')?.remove();
+    const count = models.size - 3;
+    const more = count > 0 ? (zh ? `更多 ${count} 款` : `Show ${count} more`) : (zh ? '展开详情' : 'Show details');
+    const button = toggle(bar, 'sp-plaza-toggle', open, open ? (zh ? '收起' : 'Collapse') : more, () => {
+      if (open) expanded.delete(key);
+      else expanded.add(key);
+      schedule();
+    });
+    const name = bar.querySelector('.truncate')?.textContent || family;
+    button.title = open ? (zh ? '收起完整价目表' : 'Collapse the full price list')
+      : (zh ? '查看全部模型、缓存价格和倍率' : 'See all models, cache pricing and rates');
+    button.setAttribute('aria-label', `${button.textContent} · ${name} · ${button.title}`);
+  }
+
+  function restore() {
+    root.classList.remove('sp-plaza');
+    root.querySelector('.sp-filter-toggle')?.remove();
+    root.querySelector('.sp-plaza-filters')?.classList.remove('sp-plaza-filters', 'sp-filters-open');
+    root.querySelector('.sp-plaza-groups')?.classList.remove('sp-plaza-groups');
+    root.querySelectorAll('section[data-sp-family]').forEach(reset);
+  }
+
+  function update() {
+    const input = filters?.querySelector(':scope > div:last-child input[type="text"]');
+    if (!input || filters.children.length !== 4) return restore();
+    const zh = /[\u4e00-\u9fff]/.test(input.placeholder || filters.firstElementChild.textContent);
+    const active = filters.querySelector('button.chip-tinted-active, button:not(:first-child).from-primary-500');
+    const open = filters.classList.contains('sp-filters-open');
+    const label = (zh ? '筛选' : 'Filters') + (active ? (zh ? '（使用中）' : ' (active)') : '');
+    toggle(filters.lastElementChild, 'sp-filter-toggle', open, label, () => {
+      filters.classList.toggle('sp-filters-open', !open);
+      schedule();
+    });
+    filters.classList.add('sp-plaza-filters');
+    root.classList.add('sp-plaza');
+    const groups = root.querySelector(':scope > div.space-y-5');
+    if (!groups) return;
+    groups.classList.add('sp-plaza-groups');
+    for (const section of groups.querySelectorAll(':scope > section')) {
+      try { enhance(section, !!input.value.trim(), zh); }
+      catch { reset(section); }
+    }
+  }
+
+  const onPlaza = () => /^\/model-plaza\/?$/.test(location.pathname);
+  const observer = new MutationObserver(() => {
+    if (root || onPlaza()) schedule();
+  });
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      // Ignore our own row moves, labels and class changes.
+      observer.disconnect();
+      try {
+        const current = onPlaza() ? document.querySelector('[data-testid="plaza-currency"]')?.parentElement : null;
+        if (root !== current) {
+          if (root?.isConnected) restore();
+          expanded.clear();
+        }
+        root = current;
+        const bar = root?.querySelector(':scope > div.space-y-3');
+        if (filters !== bar) {
+          filters?.removeEventListener('input', schedule);
+          filters = bar;
+          filters?.addEventListener('input', schedule);
+        }
+        if (root) update();
+      } catch {
+        if (root) restore();
+      } finally {
+        observer.observe(document, {childList:true, subtree:true});
+        if (filters) observer.observe(filters, {childList:true, subtree:true, characterData:true, attributeFilter:['class', 'placeholder']});
+      }
+    });
+  }
+  schedule();
+})();
